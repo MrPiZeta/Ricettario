@@ -284,6 +284,24 @@
     return m ? m[0] : '';
   }
 
+  async function takeShared() {
+    // Quello che arriva da "Condividi → Ricettario" (testo, link, screenshot), parcheggiato dal service worker
+    if (!('caches' in window)) return null;
+    try {
+      const c = await caches.open('ricettario-condivisi');
+      const meta = await c.match('meta');
+      if (!meta) return null;
+      const info = await meta.json();
+      const files = [];
+      for (let i = 0; i < (info.files || 0); i++) {
+        const r = await c.match('file-' + i);
+        if (r) files.push(new File([await r.blob()], `screenshot-${i + 1}`, { type: r.headers.get('content-type') || 'image/png' }));
+      }
+      await caches.delete('ricettario-condivisi');
+      return { text: info.text || '', url: info.url || extractUrl(info.text || ''), files };
+    } catch (e) { return null; }
+  }
+
   function viewNew(prefill = {}) {
     setBar('Nuova ricetta', { back: true });
     const link = h('input', { type: 'url', placeholder: 'https://www.instagram.com/reel/…', value: prefill.url || '' });
@@ -297,7 +315,32 @@
         if (/^https?:\/\/\S+$/.test(t.trim())) { link.value = t.trim(); toast('Link incollato. Ora copia la didascalia.'); }
         else { caption.value = t; toast('Didascalia incollata.'); }
       } catch (e) { toast('Tieni premuto nel riquadro e scegli Incolla.'); }
-    } }, '📋 Incolla dagli appunti');
+    } }, '📋 Incolla');
+
+    const status = h('p', { class: 'hint', style: 'min-height:1.4em' });
+    const ocrIn = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => {
+      const files = [...ocrIn.files]; ocrIn.value = '';
+      if (files.length) runOcr(files);
+    } });
+    const ocrBtn = h('button', { onclick: () => ocrIn.click() }, '🖼 Da screenshot');
+    async function runOcr(files) {
+      if (!window.RicettarioOCR) { toast('Lettura screenshot non disponibile.'); return; }
+      ocrBtn.disabled = pasteBtn.disabled = true;
+      status.textContent = 'Preparo la lettura…';
+      try {
+        const text = await window.RicettarioOCR.readImages(files, (msg, p) => {
+          status.textContent = msg + (p > 0 && p < 1 ? ` ${Math.round(p * 100)}%` : '');
+        });
+        if (!text) { status.textContent = 'Non ho trovato testo nello screenshot.'; return; }
+        caption.value = caption.value.trim() ? caption.value.trim() + '\n' + text : text;
+        status.textContent = 'Testo letto. Togli le righe che non c\'entrano (nome utente, like…) e tocca Analizza.';
+      } catch (e) {
+        status.textContent = e.message || 'Lettura non riuscita.';
+      } finally {
+        ocrBtn.disabled = pasteBtn.disabled = false;
+      }
+    }
+    if (prefill.files && prefill.files.length) setTimeout(() => runOcr(prefill.files), 50);
 
     const go2 = h('button', { class: 'primary', style: 'width:100%;margin-top:16px;padding:14px', onclick: () => {
       if (!caption.value.trim()) { toast('Incolla prima la didascalia.'); caption.focus(); return; }
@@ -323,12 +366,13 @@
     render(
       h('div', { class: 'card', style: 'padding:14px 16px' },
         h('ol', { class: 'steps-guide' },
-          h('li', null, 'Su Instagram, apri il post e tocca la didascalia per vederla tutta.'),
-          h('li', null, 'Tienila premuta e copia il testo (oppure: ⋯ → Copia link, per il collegamento).'),
-          h('li', null, 'Torna qui e incolla.'))),
+          h('li', null, 'Su Instagram apri il post e tocca "altro" per vedere tutta la didascalia.'),
+          h('li', null, 'Fai uno screenshot (anche due, se è lunga).'),
+          h('li', null, 'Qui tocca "Da screenshot" e scegli le immagini. Oppure, dalla Galleria: Condividi → Ricettario.'))),
       h('label', null, 'Didascalia'),
       caption,
-      h('div', { class: 'row', style: 'margin-top:8px' }, pasteBtn),
+      h('div', { class: 'row', style: 'margin-top:8px' }, ocrBtn, pasteBtn),
+      ocrIn, status,
       h('label', null, 'Link al post (facoltativo)'),
       link,
       go2,
@@ -483,8 +527,8 @@
       h('h3', { class: 'sec' }, 'Come funziona'),
       h('div', { class: 'card', style: 'padding:14px 16px' },
         h('p', { style: 'margin-top:0' }, 'L\'app legge la didascalia, cerca le sezioni "Ingredienti" e "Procedimento" e separa quantità, unità e ingrediente.'),
-        h('p', { class: 'hint' }, 'Se la ricetta è solo detta a voce nel video, non c\'è testo da leggere: scrivila a mano o salva uno screenshot come foto.')),
-      h('p', { class: 'hint', style: 'text-align:center;margin-top:24px' }, 'Ricettario · motore ingredienti: recipe-ingredient-parser-v3 (MIT)'),
+        h('p', { class: 'hint' }, 'Dagli screenshot legge il testo scritto. Se la ricetta è solo detta a voce nel video, non c\'è niente da leggere: va scritta a mano.')),
+      h('p', { class: 'hint', style: 'text-align:center;margin-top:24px' }, 'Ricettario v2 · ingredienti: recipe-ingredient-parser-v3 (MIT) · lettura screenshot: Tesseract.js (Apache 2.0)'),
     );
   }
 
@@ -496,7 +540,11 @@
     try {
       if ((m = hash.match(/^#\/r\/(.+)$/))) return await viewRecipe(decodeURIComponent(m[1]));
       if ((m = hash.match(/^#\/modifica\/(.+)$/))) return await viewEdit(decodeURIComponent(m[1]));
-      if (hash.startsWith('#/nuova')) { const sp = shareParams; shareParams = null; return viewNew(sp || {}); }
+      if (hash.startsWith('#/nuova')) {
+        let sp = shareParams; shareParams = null;
+        if (!sp && hash.includes('condiviso')) sp = await takeShared();
+        return viewNew(sp || {});
+      }
       if (hash === '#/impostazioni') return await viewSettings();
       return await viewList();
     } catch (e) {

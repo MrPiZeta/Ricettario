@@ -11,7 +11,7 @@ Non usa server, account o AI. Le ricette restano salvate sul telefono.
    - Visibilità: **Public** (GitHub Pages gratuito richiede un repository pubblico. Il codice è pubblico, le ricette no: restano sul telefono.)
    - Premi **Create repository**.
 3. Nella pagina del repository vuoto, clicca **uploading an existing file**.
-   Trascina **tutto il contenuto** di questa cartella, compresa la cartella `icons`, e premi **Commit changes**.
+   Trascina **tutto il contenuto** di questa cartella, comprese le cartelle `icons` e `ocr`, e premi **Commit changes**.
    (La cartella `sorgente` è facoltativa: serve solo per modificare il parser.)
 4. Vai su **Settings → Pages**.
    In "Branch" scegli `main` e la cartella `/ (root)`, poi premi **Save**.
@@ -26,9 +26,15 @@ Non usa server, account o AI. Le ricette restano salvate sul telefono.
 
 ## 3. Usarla con Instagram
 
-- **Modo base:** sul post, tieni premuta la didascalia, scegli **Copia**, apri Ricettario, tocca **+** e poi **Incolla dagli appunti**. Infine **Analizza → controlla → Salva**.
-- **Dal tasto Condividi:** se l'app è installata, compare tra le app di condivisione di Android.
-  Instagram però condivide **solo il link**, non la didascalia. L'app apre "Nuova ricetta" con il link già compilato: tu incolli la didascalia.
+L'app Instagram non permette di copiare le didascalie, quindi si passa dagli screenshot:
+
+1. Sul post tocca **altro** per vedere tutta la didascalia e fai uno **screenshot** (due, se è lunga).
+2. **Dalla Galleria:** apri lo screenshot → **Condividi → Ricettario**.
+   **Oppure dall'app:** **+** → **Da screenshot** → scegli le immagini.
+3. L'app legge il testo da sola. Togli le righe che non c'entrano (nome utente, like…), poi **Analizza → controlla → Salva**.
+
+La prima lettura scarica circa 5 MB (il motore e il dizionario italiano). Dopo funziona anche senza internet.
+Se hai il testo da un'altra parte (sito, messaggio), **Incolla** funziona come prima.
 
 ## 4. Backup (importante)
 
@@ -39,11 +45,12 @@ Con **Importa backup** le ricette tornano.
 
 ## 5. Aggiornare l'app
 
-Se ricevi file nuovi, ricaricali su GitHub allo stesso modo, sovrascrivendo quelli vecchi.
+Se ricevi file nuovi, nel repository fai **Add file → Upload files** e trascina di nuovo tutto il contenuto della cartella: GitHub sostituisce i file con lo stesso nome.
 Il telefono prende la nuova versione al primo avvio con internet.
 Le ricette salvate non vengono toccate.
 
 ---
 Motore per gli ingredienti: recipe-ingredient-parser-v3 (licenza MIT), con regole aggiunte per le didascalie italiane.
+Lettura degli screenshot: Tesseract.js (licenza Apache 2.0), file nella cartella `ocr`.
 Per modificare il parser: `sorgente/parser.js`, poi rigenera `parser.js` con
 `npx esbuild sorgente/entry.js --bundle --format=iife --minify --outfile=parser.js`.
