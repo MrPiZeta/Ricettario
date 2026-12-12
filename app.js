@@ -133,14 +133,59 @@
     });
   }
 
+  // ---------------- Categorie, stato, voto ----------------
+  const CATEGORIE = ['Antipasti', 'Primi', 'Secondi', 'Contorni', 'Dolci', 'Pane e lievitati', 'Salse e condimenti', 'Bevande', 'Altro'];
+  const CAT_EMOJI = { 'Antipasti': '🫒', 'Primi': '🍝', 'Secondi': '🍗', 'Contorni': '🥗', 'Dolci': '🍰', 'Pane e lievitati': '🥖', 'Salse e condimenti': '🫙', 'Bevande': '🍹', 'Altro': '🍽️' };
+  const CAT_HINTS = [
+    ['Dolci', /\b(torta|tiramis|dolce|dolci|biscott|crostat|muffin|cheesecake|cioccolat|crema|budino|gelato|plumcake|ciambell|brownie|cookie|pancake|semifreddo|panna cotta|zucchero a velo|dessert)/i],
+    ['Primi', /\b(pasta|spaghett|penne|rigaton|fusill|linguin|tagliatell|lasagn|gnocch|risott|ravioli|tortellin|zuppa|minestr|vellutat|carbonara|amatriciana|primi|orecchiette|paccheri)/i],
+    ['Pane e lievitati', /\b(pane|pizza|focaccia|lievitat|brioche|panini|piadin|grissin|lievito di birra)/i],
+    ['Secondi', /\b(pollo|manzo|maiale|vitello|polpett|arrost|bistecc|salmone|tonno|merluzz|pesce|gamber|frittata|secondi|scaloppin|cotolett|spezzatino|filetto)/i],
+    ['Contorni', /\b(contorn|insalat|verdure|patate al forno|caponata|parmigiana)/i],
+    ['Antipasti', /\b(antipast|bruschett|crostin|tartin|finger food|stuzzichin|aperitiv)/i],
+    ['Salse e condimenti', /\b(salsa|sugo|pesto|maionese|condimento|dressing|ragù)/i],
+    ['Bevande', /\b(cocktail|drink|smoothie|frullat|spritz|bevanda|tisana|liquore)/i],
+  ];
+  function guessCategory(r) {
+    const hay = [r.title, ...(r.tags || []), r.description].join(' ');
+    for (const [c, re] of CAT_HINTS) if (re.test(hay)) return c;
+    return '';
+  }
+  const isTried = r => r.status === 'provata';
+  function starsText(n) { return n ? '★'.repeat(n) + '☆'.repeat(5 - n) : ''; }
+
+  // Stelle cliccabili: tocca la stessa stella per togliere il voto
+  function starPicker(value, onChange) {
+    const wrap = h('div', { class: 'stars', role: 'radiogroup', 'aria-label': 'Voto' });
+    function draw() {
+      wrap.replaceChildren(...[1, 2, 3, 4, 5].map(n =>
+        h('button', { class: 'starbtn' + (n <= value ? ' on' : ''), 'aria-label': `${n} stelle`,
+          onclick: () => { value = value === n ? 0 : n; draw(); onChange(value); } }, n <= value ? '★' : '☆')));
+    }
+    draw();
+    return wrap;
+  }
+  function statusPicker(value, onChange) {
+    const wrap = h('div', { class: 'seg' });
+    function draw() {
+      wrap.replaceChildren(
+        h('button', { class: value !== 'provata' ? 'on' : '', onclick: () => { value = 'da-provare'; draw(); onChange(value); } }, '⏳ Da provare'),
+        h('button', { class: value === 'provata' ? 'on' : '', onclick: () => { value = 'provata'; draw(); onChange(value); } }, '✓ Provata'));
+    }
+    draw();
+    return wrap;
+  }
+
   // ---------------- Vista: elenco ----------------
-  let listState = { q: '', tag: null };
+  let listState = { q: '', cat: null, stato: 'tutte', ordine: 'recenti' };
 
   async function viewList() {
     setBar('Ricettario', {
       actions: [h('button', { class: 'icon-btn', 'aria-label': 'Impostazioni', onclick: () => go('#/impostazioni') }, '⚙︎')],
     });
-    const all = (await store.all()).sort((a, b) => (b.favorite - a.favorite) || (b.updatedAt - a.updatedAt));
+    const all = await store.all();
+    // Ricette salvate con la versione precedente: provo a dare una categoria
+    for (const r of all) if (r.category === undefined) { r.category = guessCategory(r); r.status = r.status || 'da-provare'; await store.put(r); }
     const fab = h('button', { class: 'fab', 'aria-label': 'Nuova ricetta', onclick: () => go('#/nuova') }, '+');
 
     if (!all.length) {
@@ -148,45 +193,68 @@
         h('div', { class: 'empty' },
           h('div', { class: 'big' }, '🍝'),
           h('p', null, h('strong', null, 'Nessuna ricetta, per ora.')),
-          h('p', null, 'Tocca + e incolla la didascalia di un post Instagram.')),
+          h('p', null, 'Tocca + e aggiungi la prima da uno screenshot di Instagram.')),
         fab);
       return;
     }
 
-    const tags = [...new Set(all.flatMap(r => r.tags || []))].sort();
-    const search = h('input', { type: 'search', class: 'search', placeholder: 'Cerca per nome o ingrediente…', value: listState.q });
+    const search = h('input', { type: 'search', class: 'search', placeholder: 'Cerca per nome, ingrediente o #etichetta…', value: listState.q });
+    const statoSeg = h('div', { class: 'seg seg-full' });
     const chips = h('div', { class: 'chips' });
+    const ordine = h('select', { class: 'sort', 'aria-label': 'Ordina' },
+      [['recenti', 'Più recenti'], ['voto', 'Voto più alto'], ['nome', 'Nome A–Z']].map(([v, t]) =>
+        h('option', { value: v, selected: listState.ordine === v }, t)));
+    const count = h('span', { class: 'muted', style: 'font-size:14px' });
     const list = h('div', { class: 'list' });
 
+    function renderStato() {
+      const n = { tutte: all.length, 'da-provare': all.filter(r => !isTried(r)).length, provata: all.filter(isTried).length };
+      statoSeg.replaceChildren(...[['tutte', 'Tutte'], ['da-provare', 'Da provare'], ['provata', 'Provate']].map(([v, t]) =>
+        h('button', { class: listState.stato === v ? 'on' : '', onclick: () => { listState.stato = v; renderStato(); renderList(); } }, `${t} ${n[v]}`)));
+    }
     function renderChips() {
+      const used = CATEGORIE.filter(c => all.some(r => (r.category || '') === c));
+      const senza = all.some(r => !r.category);
       chips.replaceChildren(
-        h('button', { class: 'chip' + (listState.tag === '★' ? ' on' : ''), onclick: () => { listState.tag = listState.tag === '★' ? null : '★'; renderChips(); renderList(); } }, '★ Preferite'),
-        ...tags.map(t => h('button', { class: 'chip' + (listState.tag === t ? ' on' : ''), onclick: () => { listState.tag = listState.tag === t ? null : t; renderChips(); renderList(); } }, '#' + t)));
+        h('button', { class: 'chip' + (!listState.cat ? ' on' : ''), onclick: () => { listState.cat = null; renderChips(); renderList(); } }, 'Tutte le categorie'),
+        ...used.map(c => h('button', { class: 'chip' + (listState.cat === c ? ' on' : ''), onclick: () => { listState.cat = listState.cat === c ? null : c; renderChips(); renderList(); } }, `${CAT_EMOJI[c] || ''} ${c}`)),
+        senza ? h('button', { class: 'chip' + (listState.cat === '-' ? ' on' : ''), onclick: () => { listState.cat = listState.cat === '-' ? null : '-'; renderChips(); renderList(); } }, 'Senza categoria') : null);
     }
     function renderList() {
-      const q = listState.q.trim().toLowerCase();
-      const items = all.filter(r => {
-        if (listState.tag === '★' && !r.favorite) return false;
-        if (listState.tag && listState.tag !== '★' && !(r.tags || []).includes(listState.tag)) return false;
+      const q = listState.q.trim().toLowerCase().replace(/^#/, '');
+      let items = all.filter(r => {
+        if (listState.stato === 'provata' && !isTried(r)) return false;
+        if (listState.stato === 'da-provare' && isTried(r)) return false;
+        if (listState.cat === '-' && r.category) return false;
+        if (listState.cat && listState.cat !== '-' && r.category !== listState.cat) return false;
         if (!q) return true;
-        const hay = [r.title, r.description, ...(r.ingredients || []).map(i => i.name), ...(r.tags || [])].join(' ').toLowerCase();
-        return q.split(/\s+/).every(w => hay.includes(w));
+        const hay = [r.title, r.description, r.category, ...(r.ingredients || []).map(i => i.name), ...(r.tags || [])].join(' ').toLowerCase();
+        return q.split(/\s+/).every(w => hay.includes(w.replace(/^#/, '')));
       });
+      const cmp = {
+        recenti: (a, b) => b.updatedAt - a.updatedAt,
+        voto: (a, b) => (b.rating || 0) - (a.rating || 0) || b.updatedAt - a.updatedAt,
+        nome: (a, b) => (a.title || '').localeCompare(b.title || '', 'it'),
+      }[listState.ordine];
+      items.sort(cmp);
+      count.textContent = items.length === 1 ? '1 ricetta' : `${items.length} ricette`;
       list.replaceChildren(...(items.length ? items.map(r =>
         h('a', { class: 'card item', href: '#/r/' + r.id },
-          r.photo ? h('img', { class: 'thumb', src: r.photo, alt: '' }) : h('div', { class: 'thumb' }, '🍽️'),
-          h('div', null,
-            h('h3', null, r.favorite ? h('span', { class: 'star' }, '★ ') : null, r.title || 'Senza titolo'),
-            h('p', null, [
-              `${(r.ingredients || []).length} ingredienti`,
-              r.servings ? `${r.servings} porz.` : null,
-              (r.tags || []).slice(0, 3).map(t => '#' + t).join(' ') || null,
-            ].filter(Boolean).join(' · '))))
-      ) : [h('p', { class: 'empty' }, 'Nessuna ricetta trovata.')]));
+          r.photo ? h('img', { class: 'thumb', src: r.photo, alt: '' }) : h('div', { class: 'thumb' }, CAT_EMOJI[r.category] || '🍽️'),
+          h('div', { style: 'min-width:0;flex:1' },
+            h('h3', null, r.title || 'Senza titolo'),
+            h('p', null, [r.category || null, `${(r.ingredients || []).length} ingredienti`, r.servings ? `${r.servings} porz.` : null].filter(Boolean).join(' · ')),
+            h('div', { class: 'badges' },
+              isTried(r) ? h('span', { class: 'badge ok' }, '✓ Provata') : h('span', { class: 'badge' }, '⏳ Da provare'),
+              r.rating ? h('span', { class: 'star', 'aria-label': `${r.rating} stelle su 5` }, starsText(r.rating)) : null)))
+      ) : [h('p', { class: 'empty' }, 'Nessuna ricetta con questi filtri.')]));
     }
     search.addEventListener('input', () => { listState.q = search.value; renderList(); });
-    renderChips(); renderList();
-    render(search, tags.length || all.some(r => r.favorite) ? chips : h('span'), list, fab);
+    ordine.addEventListener('change', () => { listState.ordine = ordine.value; renderList(); });
+    renderStato(); renderChips(); renderList();
+    render(search, statoSeg, chips,
+      h('div', { class: 'row', style: 'justify-content:space-between;margin:2px 0 10px' }, h('span', { style: 'flex:none' }, count), h('span', { style: 'flex:none' }, ordine)),
+      list, fab);
   }
 
   // ---------------- Vista: dettaglio ----------------
@@ -203,11 +271,22 @@
   async function viewRecipe(id) {
     const r = await store.get(id);
     if (!r) { go('#/'); return; }
-    const favBtn = h('button', { class: 'icon-btn', 'aria-label': 'Preferita', onclick: async () => {
-      r.favorite = !r.favorite; await store.put(r); favBtn.textContent = r.favorite ? '★' : '☆'; favBtn.classList.toggle('star', r.favorite);
-    } }, r.favorite ? '★' : '☆');
-    if (r.favorite) favBtn.classList.add('star');
-    setBar('', { back: true, actions: [favBtn, h('button', { class: 'icon-btn', 'aria-label': 'Modifica', onclick: () => go('#/modifica/' + r.id) }, '✎')] });
+    setBar('', { back: true, actions: [h('button', { class: 'icon-btn', 'aria-label': 'Modifica', onclick: () => go('#/modifica/' + r.id) }, '✎')] });
+
+    const quickSave = async () => { r.updatedAt = r.updatedAt || Date.now(); await store.put(r); };
+    const ratingRow = h('div', { class: 'row', style: 'justify-content:space-between;margin-top:10px' },
+      h('span', { class: 'muted', style: 'flex:none;font-size:14px' }, 'Voto'),
+      h('span', { style: 'flex:none' }, starPicker(r.rating || 0, async v => { r.rating = v; await quickSave(); toast(v ? `Voto: ${v} su 5` : 'Voto tolto'); })));
+    const statusBox = h('div', { class: 'card', style: 'padding:12px 14px;margin:8px 0 4px' },
+      statusPicker(r.status || 'da-provare', async v => {
+        r.status = v;
+        if (v === 'provata' && !r.triedAt) r.triedAt = Date.now();
+        await quickSave();
+        ratingRow.hidden = v !== 'provata' && !r.rating;
+        toast(v === 'provata' ? 'Segnata come provata. Dalle un voto!' : 'Segnata da provare.');
+      }),
+      ratingRow);
+    ratingRow.hidden = !isTried(r) && !r.rating;
 
     const base = r.servings || 1;
     let servings = base;
@@ -241,7 +320,9 @@
     render(
       r.photo ? h('img', { class: 'hero', src: r.photo, alt: '' }) : null,
       h('h2', { class: 'title' }, r.title || 'Senza titolo'),
+      statusBox,
       h('div', { class: 'meta' },
+        r.category ? h('span', { class: 'pill' }, `${CAT_EMOJI[r.category] || ''} ${r.category}`) : null,
         r.time ? h('span', { class: 'pill' }, '⏱ ' + r.time) : null,
         (r.tags || []).map(t => h('span', { class: 'pill' }, '#' + t))),
       r.description ? h('p', { class: 'desc' }, r.description) : null,
@@ -355,6 +436,9 @@
         steps: parsed.steps,
         notes: parsed.notes,
         tags: parsed.tags,
+        category: guessCategory({ title: parsed.title, tags: parsed.tags, description: parsed.description }),
+        status: 'da-provare',
+        rating: 0,
         source: link.value.trim() || extractUrl(caption.value),
         photo: null,
         original: caption.value,
@@ -400,10 +484,15 @@
       ingredients: h('textarea', { rows: Math.max(6, (r.ingredients || []).length + 2) }, ingredientsToText(r.ingredients || [])),
       steps: h('textarea', { rows: Math.max(6, (r.steps || []).length * 2) }, (r.steps || []).join('\n\n')),
       notes: h('textarea', { rows: 3, style: 'min-height:70px' }, r.notes || ''),
-      tags: h('input', { type: 'text', value: (r.tags || []).join(', '), placeholder: 'dolci, veloce, pasta' }),
+      tags: h('input', { type: 'text', value: (r.tags || []).join(', '), placeholder: 'veloce, vegetariano, natale' }),
+      category: h('select', { class: 'select' },
+        h('option', { value: '' }, '— Scegli —'),
+        CATEGORIE.map(c => h('option', { value: c, selected: r.category === c }, `${CAT_EMOJI[c]} ${c}`))),
       source: h('input', { type: 'url', value: r.source || '' }),
     };
     let photo = r.photo || null;
+    let editStatus = r.status || 'da-provare';
+    let editRating = r.rating || 0;
     const photoPrev = h('div');
     function renderPhoto() {
       photoPrev.replaceChildren(photo ? h('img', { class: 'preview-photo', src: photo, alt: '' }) : h('span'));
@@ -446,6 +535,10 @@
         source: f.source.value.trim(),
         photo,
         favorite: !!r.favorite,
+        category: f.category.value || '',
+        status: editStatus,
+        rating: editRating,
+        triedAt: editStatus === 'provata' ? (r.triedAt || now) : (r.triedAt || null),
         original: r.original || null,
         createdAt: r.createdAt || now,
         updatedAt: now,
@@ -466,6 +559,11 @@
     renderPhoto(); renderIngPreview();
     render(
       h('label', null, 'Titolo'), f.title,
+      h('label', null, 'Categoria'), f.category,
+      h('label', null, 'Stato e voto'),
+      h('div', { class: 'row', style: 'flex-wrap:wrap;gap:10px' },
+        h('span', { style: 'flex:none' }, statusPicker(editStatus, v => { editStatus = v; })),
+        h('span', { style: 'flex:none' }, starPicker(editRating, v => { editRating = v; }))),
       h('div', { class: 'row' },
         h('div', null, h('label', null, 'Porzioni'), f.servings),
         h('div', null, h('label', null, 'Tempo'), f.time)),
@@ -528,7 +626,7 @@
       h('div', { class: 'card', style: 'padding:14px 16px' },
         h('p', { style: 'margin-top:0' }, 'L\'app legge la didascalia, cerca le sezioni "Ingredienti" e "Procedimento" e separa quantità, unità e ingrediente.'),
         h('p', { class: 'hint' }, 'Dagli screenshot legge il testo scritto. Se la ricetta è solo detta a voce nel video, non c\'è niente da leggere: va scritta a mano.')),
-      h('p', { class: 'hint', style: 'text-align:center;margin-top:24px' }, 'Ricettario v2 · ingredienti: recipe-ingredient-parser-v3 (MIT) · lettura screenshot: Tesseract.js (Apache 2.0)'),
+      h('p', { class: 'hint', style: 'text-align:center;margin-top:24px' }, 'Ricettario v3 · ingredienti: recipe-ingredient-parser-v3 (MIT) · lettura screenshot: Tesseract.js (Apache 2.0)'),
     );
   }
 

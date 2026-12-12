@@ -1,5 +1,5 @@
 // Service worker: app disponibile offline + riceve le condivisioni (testo, link, screenshot).
-const CACHE = 'ricettario-v2';
+const CACHE = 'ricettario-v3';
 const FILES = ['./', './index.html', './app.js', './parser.js', './ocr.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 
